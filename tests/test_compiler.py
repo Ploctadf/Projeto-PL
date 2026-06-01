@@ -5,9 +5,118 @@ from pathlib import Path
 
 from src.codegen import CompilerError
 from src.compiler import compile_source_to_vm
+from src.preprocess import FIXED_FORM, FREE_FORM, detect_source_format, preprocess_source
 
 
 class CompilerSmokeTests(unittest.TestCase):
+    def test_preprocessor_detects_free_form(self):
+        source = """PROGRAM TESTE
+INTEGER A
+A = 1
+END
+"""
+
+        self.assertEqual(FREE_FORM, detect_source_format(source))
+        self.assertIn("PROGRAM TESTE", preprocess_source(source))
+
+    def test_preprocessor_ignores_free_form_comment_lines_when_detecting(self):
+        source = """! comment 1
+! comment 2
+! comment 3
+PROGRAM TESTE
+INTEGER A
+A = 1
+END
+"""
+
+        vm_code = compile_source_to_vm(source)
+
+        self.assertEqual(FREE_FORM, detect_source_format(source))
+        self.assertIn("PUSHI 1", vm_code)
+
+    def test_preprocessor_keeps_call_at_column_one_as_free_form(self):
+        source = """PROGRAM TESTE
+CALL A()
+CALL B()
+END
+SUBROUTINE A()
+RETURN
+END
+SUBROUTINE B()
+RETURN
+END
+"""
+
+        vm_code = compile_source_to_vm(source)
+
+        self.assertEqual(FREE_FORM, detect_source_format(source))
+        self.assertIn("SUBRETA", vm_code)
+        self.assertIn("SUBRETB", vm_code)
+
+    def test_fixed_form_assignment_and_continuation_compile(self):
+        source = """      PROGRAM FIXED
+      INTEGER A
+      A = 2 +
+     &    3
+      PRINT *, A
+      END
+"""
+
+        vm_code = compile_source_to_vm(source)
+
+        self.assertEqual(FIXED_FORM, detect_source_format(source))
+        self.assertIn("PUSHI 5", vm_code)
+        self.assertIn("WRITEI", vm_code)
+
+    def test_fixed_form_do_loop_labels_and_comments_compile(self):
+        source = """C fixed-form comment
+* another fixed-form comment
+      PROGRAM FIXEDDO
+      INTEGER I, N, S
+      N = 3
+      S = 0
+      DO 10 I = 1, N
+      S = S + I
+   10 CONTINUE
+      PRINT *, S
+      END
+"""
+
+        vm_code = compile_source_to_vm(source)
+
+        self.assertEqual(FIXED_FORM, detect_source_format(source))
+        self.assertIn("DOCHECK", vm_code)
+        self.assertIn("L10:", vm_code)
+        self.assertIn("WRITEI", vm_code)
+
+    def test_free_form_ampersand_continuation_compile(self):
+        source = """PROGRAM FREECONT
+INTEGER A
+A = 2 + &
+    3
+PRINT *, A
+END
+"""
+
+        vm_code = compile_source_to_vm(source)
+
+        self.assertEqual(FREE_FORM, detect_source_format(source))
+        self.assertIn("PUSHI 5", vm_code)
+
+    def test_indented_free_form_ampersand_continuation_is_not_fixed_form(self):
+        source = """      PROGRAM FREEIND
+      INTEGER A
+      A = 2 + &
+          3
+      PRINT *, A
+      END
+"""
+
+        vm_code = compile_source_to_vm(source)
+
+        self.assertEqual(FREE_FORM, detect_source_format(source))
+        self.assertIn("PUSHI 5", vm_code)
+
     def test_assignment_and_print(self):
         source = """PROGRAM TESTE
 INTEGER A
@@ -68,10 +177,10 @@ END
         vm_code = compile_source_to_vm(source)
 
         self.assertIn("SUP", vm_code)
-        self.assertIn("JZ IF_ELSE_", vm_code)
-        self.assertIn("JUMP IF_END_", vm_code)
-        self.assertIn("IF_ELSE_", vm_code)
-        self.assertIn("IF_END_", vm_code)
+        self.assertIn("JZ IFELSE", vm_code)
+        self.assertIn("JUMP IFEND", vm_code)
+        self.assertIn("IFELSE", vm_code)
+        self.assertIn("IFEND", vm_code)
 
     def test_goto_and_label(self):
         source = """PROGRAM TESTE
@@ -116,10 +225,10 @@ END
 
         vm_code = compile_source_to_vm(source)
 
-        self.assertIn("DO_CHECK_", vm_code)
+        self.assertIn("DOCHECK", vm_code)
         self.assertIn("INFEQ", vm_code)
-        self.assertIn("DO_EXIT_", vm_code)
-        self.assertIn("JUMP DO_CHECK_", vm_code)
+        self.assertIn("DOEXIT", vm_code)
+        self.assertIn("JUMP DOCHECK", vm_code)
 
     def test_do_loop_requires_continue_at_end_label(self):
         source = """PROGRAM TESTE
@@ -214,7 +323,7 @@ END
         vm_code = compile_source_to_vm(source)
 
         self.assertIn("OR", vm_code)
-        self.assertIn("JZ IF_ELSE_", vm_code)
+        self.assertIn("JZ IFELSE", vm_code)
 
     def test_if_requires_logical_condition(self):
         source = """PROGRAM TESTE
@@ -282,7 +391,7 @@ END
         source = Path("examples/conversor.f77").read_text(encoding="utf-8")
         vm_code = compile_source_to_vm(source)
         self.assertIn("MOD", vm_code)
-        self.assertIn("FN_RET_CONVRT", vm_code)
+        self.assertIn("FNRETCONVRT", vm_code)
 
     def test_undefined_user_function_raises(self):
         source = """PROGRAM TESTE
@@ -313,7 +422,7 @@ END
 
         vm_code = compile_source_to_vm(source)
 
-        self.assertIn("SUB_RET_SHOWSUM", vm_code)
+        self.assertIn("SUBRETSHOWSUM", vm_code)
         self.assertIn("ADD", vm_code)
 
     def test_undefined_subroutine_raises(self):
@@ -347,7 +456,7 @@ END
     def test_example_subroutine_compiles(self):
         source = Path("examples/subroutine_demo.f77").read_text(encoding="utf-8")
         vm_code = compile_source_to_vm(source)
-        self.assertIn("SUB_RET_SHOWSUM", vm_code)
+        self.assertIn("SUBRETSHOWSUM", vm_code)
 
     def test_unary_function_call_compiles(self):
         source = """PROGRAM TESTE
@@ -365,7 +474,7 @@ END
 
         vm_code = compile_source_to_vm(source)
 
-        self.assertIn("FN_RET_F", vm_code)
+        self.assertIn("FNRETF", vm_code)
         self.assertIn("PUSHG 0\nSTOREG 2", vm_code)
 
     def test_function_arg_binding_uses_caller_scope(self):
